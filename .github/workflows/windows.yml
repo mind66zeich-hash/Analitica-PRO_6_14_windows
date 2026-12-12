@@ -1,0 +1,69 @@
+name: Build Desktop Windows
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+    paths:
+      - "core/**"
+      - "desktop-linux/**"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "core/**"
+      - "desktop-linux/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Desktop Windows (JUnit + eseguibile con Java incluso)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test e pacchetto
+        shell: pwsh
+        run: .\gradlew.bat -p desktop-linux test installDist distZip --stacktrace
+
+      - name: Referto test
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: referto-test-windows
+          path: desktop-linux/build/reports/tests/test
+
+      # Cartella con CoscienzaAnalitica.exe e un Java ridotto incluso: sul PC di destinazione non serve installare Java.
+      - name: Eseguibile (jpackage)
+        shell: pwsh
+        run: |
+          $lib = "desktop-linux/build/install/coscienza-desktop/lib"
+          $jar = (Get-ChildItem $lib -Filter "coscienza-desktop*.jar" | Select-Object -First 1).Name
+          if (-not $jar) { throw "Jar dell'applicazione non trovato in $lib" }
+          jpackage --type app-image --name CoscienzaAnalitica --input $lib --main-jar $jar `
+            --main-class it.coscienza.desktop.MainKt `
+            --java-options "-Xmx1g" --java-options "-Dfile.encoding=UTF-8" `
+            --app-version 6.14.0 --vendor "Coscienza Analitica" --dest dist
+          Compress-Archive -Path dist/CoscienzaAnalitica -DestinationPath dist/CoscienzaAnalitica-windows-x64.zip
+
+      - name: Carica pacchetti
+        uses: actions/upload-artifact@v4
+        with:
+          name: coscienza-desktop-windows
+          path: |
+            dist/CoscienzaAnalitica-windows-x64.zip
+            desktop-linux/build/distributions/*.zip
+
+      - name: Pubblica su Releases (tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/CoscienzaAnalitica-windows-x64.zip
