@@ -1,0 +1,6 @@
+<resources>
+    <color name="bg">#0F1318</color>
+    <color name="bg_light">#F6F8FA</color>
+    <color name="ic_bg">#12202B</color>
+    <color name="ic_fg">#6FD3C0</color>
+</resources>
