@@ -238,6 +238,13 @@ class CaseFlow(
     }
 
     /** Dopo la risposta: ipotesi nuove dal testo, costo del ciclo, ricordo episodico collegato. */
+    /** Modifiche applicate durante il caso: passa «in verifica»; il riepilogo finisce nel registro. */
+    fun noteApplied(caseId: String, report: String) {
+        if (book.get(caseId) == null) return
+        book.markVerifying(caseId)
+        CoreLog.i("🧩 [CASO $caseId] Modifiche applicate: ${Text.truncate(report, 300)}. Verifica e chiudi con «risolto test» / «risolto esecuzione» / «non risolto».")
+    }
+
     fun afterReply(caseId: String, output: String, tokens: Long, durationMs: Long, memoryId: String?) {
         try {
             val known = book.get(caseId)?.hypotheses?.map { it.text.lowercase() }?.toMutableSet() ?: return

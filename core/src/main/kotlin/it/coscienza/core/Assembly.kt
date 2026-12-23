@@ -8,7 +8,7 @@ import java.util.Random
 
 /**
  * Cablaggio di tutti i moduli del nucleo a partire da una cartella dati. Usato dall'app e dai test.
- * File nella cartella: stato.csn (memoria), eventi.jsonl (registro transazioni), copioni/, quote.json, casi.json (casi e memoria di sé).
+ * File nella cartella: stato.csn (memoria), eventi.jsonl (registro transazioni), copioni/, quote.json, casi.json (casi e memoria di sé), modifiche/ (copie di sicurezza dei file modificati).
  */
 class CoreAssembly(
     val dir: File,
@@ -51,10 +51,11 @@ class CoreAssembly(
     val caseBook = CaseBook(CaseStore(File(dir, "casi.json")), clock,
         config.int("CASES.relapse_window_days", 30).coerceAtLeast(1) * 24L * 3600 * 1000)
     val caseFlow = CaseFlow(config, caseBook, embedder, clock, rng)
+    val fileFlow = FileFlow(config, dir, clock)
 
     val engine = ConsciousnessEngine(
         config, memory, tx, validator, interoception, router, forager, rss, embedder,
-        reliability, pruner, clock, scriptsDir, rng, caseFlow
+        reliability, pruner, clock, scriptsDir, rng, caseFlow, fileFlow
     )
 
     data class BootReport(val load: LoadReport, val recoveredTransactions: List<String>, val chain: EventLog.ChainReport)
@@ -65,6 +66,11 @@ class CoreAssembly(
         val load = memory.load()
         try { caseBook.load() } catch (e: Exception) { CoreLog.w("Casi non caricati: ${e.message}") }
         caseFlow.activeCaseId = memory.getMeta("active_case").jStr()
+        // cartella di progetto aperta nella sessione precedente
+        memory.getMeta("project_root").jStr()?.let { root ->
+            try { if (File(root).isDirectory) fileFlow.openProject(root) else CoreLog.w("Progetto non più presente: $root") }
+            catch (e: Exception) { CoreLog.w("Progetto non riaperto: ${e.message}") }
+        }
         // Embedder locale e vettori da rigenerare (modello cambiato o nodi importati): si rivettorizza da soli in background.
         if (embedder is LocalEmbedder && load.pendingEmbedding > 0 && scope != null) {
             scope.launch(Dispatchers.Default) {

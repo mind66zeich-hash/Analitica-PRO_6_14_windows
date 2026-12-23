@@ -167,3 +167,37 @@ L'algoritmo è identico a quello della versione Python ed è un deterrente, non 
   - `coscienza-desktop.zip`: versione con `bin\coscienza-desktop.bat`, che richiede Java 17 installato.
   Con un tag `v*` l'eseguibile viene pubblicato anche in *Releases*.
 - `.gitattributes` mantiene `gradlew` con terminazioni Unix anche se il repository viene clonato su Windows.
+
+## Novità 6.15.0 — gestione dei file
+- **Allegati in chat**: pulsante «Allega file…» o trascinamento nella chat. Testo, codice, CSV, JSON, Markdown, DOCX e ODT si leggono direttamente; i PDF con `pdftotext` (su Ubuntu `sudo apt install poppler-utils`). Il contenuto entra nel messaggio (limite in «File: caratteri massimi degli allegati»); nella memoria episodica resta solo il nome dei file. Con un caso aperto, i nomi dei file entrano nel caso.
+- **Cartella di progetto**: «Apri progetto…» (o `apri progetto <percorso>`, o trascinare una cartella). Il modello vede l'albero dei file e legge da solo ciò che serve con righe `LEGGI: percorso [da-a]` e `CERCA: testo`, che il programma esegue (al massimo 3 giri per risposta). Le cartelle build, node_modules, .git, venv e simili sono escluse; non si esce mai dalla cartella. Il progetto si riapre al riavvio.
+- **Modifiche con anteprima**: il modello propone le modifiche in blocchi `MODIFICA:` (cerca/sostituisci) o `NUOVO FILE:`. Si apre la finestra «Modifiche proposte» con il confronto colorato: nulla viene scritto finché non premi «Applica selezionate» (o scrivi `applica`). Prima di scrivere viene fatta una copia di sicurezza in `modifiche/` nella cartella dati; `annulla` (o il pulsante «Annulla modifiche») ripristina l'ultimo gruppo applicato, anche dopo un riavvio. Si scrive solo dentro il progetto o sui file allegati.
+- Comandi (messaggio intero, nessuna chiamata al modello): `apri progetto <percorso>`, `chiudi progetto`, `file`, `leggi <percorso> [da-a]`, `cerca nei file <testo>`, `aggiorna progetto`, `modifiche`, `applica` / `applica 1,3`, `scarta`, `annulla` / `annulla forzato`, `storico modifiche`.
+- Android: allegati, progetto e modifiche funzionano con i comandi in chat; i pulsanti e la finestra di anteprima ci sono solo nella versione desktop.
+
+## Novità 6.16.0 — immagini
+- Le immagini (PNG, JPG, GIF, BMP, WEBP) si allegano come gli altri file: «Allega file…», trascinamento, oppure **Ctrl+V** di una schermata copiata negli appunti (salvata in `allegati/` nella cartella dati; si tengono le ultime 30).
+- Prima dell'invio la versione desktop ruota le foto secondo l'EXIF e le riduce al lato massimo (1280 px di default), PNG per schermate e trasparenze, JPEG per le foto. Su Android si inviano i byte originali (massimo 6 MB).
+- Formati per server: llama.cpp / OpenAI → parti `image_url` con data URI; Ollama → campo `images`; Gemini → `inlineData`. Groq riceve solo un avviso testuale (il modello avvisa che non vede l'immagine).
+- **llama.cpp va avviato con `--mmproj`** (file `mmproj-…-F16.gguf` del modello, ~0,9 GB di memoria video in più). Se manca, il registro lo dice e la richiesta passa al modello successivo della catena (es. Gemini).
+- Impostazioni (File e progetto): immagini allegate sì/no, lato massimo in pixel, immagini massime per messaggio (4).
+- Nella memoria resta solo il nome dell'immagine; i turni successivi non la rimandano al modello.
+
+## Novità 6.17.0 — nuova interfaccia (FlatLaf)
+- Aspetto moderno con **FlatLaf** e i caratteri **Inter** e **JetBrains Mono** inclusi (nessuna installazione): tema **chiaro** o **scuro** (pulsante nella barra laterale, oppure Impostazioni → Aspetto → Tema: chiaro / scuro / sistema). Dimensione del testo regolabile (12–20, dal prossimo avvio).
+- **Barra laterale** al posto delle schede: Chat, Memoria, Copioni, Stato e registro, Impostazioni; sotto, i riquadri di contesto (progetto aperto, caso attivo con il suo stato, modello in uso, numero di ricordi), la barra dei token, Sleep e il cambio di tema.
+- **Chat a fumetti con Markdown**: titoli, grassetto, corsivo, elenchi, citazioni, tabelle, link cliccabili; blocchi di codice su fondo scuro con colori, scorrimento orizzontale e pulsante «Copia»; i blocchi di modifica (CERCA/FINE) si riconoscono a colpo d'occhio. Le modifiche proposte compaiono come riquadro nella chat con «Rivedi» e «Applica». Indicatore «sto pensando» con la fase in corso; schermata di benvenuto con scorciatoie; «Copia» sotto ogni risposta.
+- **Finestra Modifiche proposte**: confronto **affiancato** prima/dopo (o in una colonna) con numeri di riga, righe cambiate accoppiate e parti uguali lontane compresse; elenco dei file con caselle.
+- **Impostazioni** riorganizzate: sezioni in colonna (le più usate in alto), campi in riquadri con la spiegazione sotto, interruttori al posto delle caselle, «Salva» sempre visibile con l'avviso «Modifiche non salvate».
+- Dipendenze nuove della versione desktop: `com.formdev:flatlaf:3.7.1`, `flatlaf-fonts-inter:4.0`, `flatlaf-fonts-jetbrains-mono:2.304` (Apache 2.0; caratteri SIL OFL 1.1). GitHub le scarica da solo durante la compilazione.
+
+## Novità 6.18.0 — molti più formati di file
+- **Fogli di calcolo**: Excel `.xlsx`/`.xlsm` e Calc `.ods` diventano tabelle CSV, un foglio alla volta (righe oltre «File: righe lette per foglio di calcolo», 200 di default, contate ma non inviate).
+- **Presentazioni**: PowerPoint `.pptx` e Impress `.odp`, diapositiva per diapositiva, con le note del relatore.
+- **RTF**, **EPUB** (capitoli in ordine), **email `.eml`** (mittente, oggetto, data, testo, nomi degli allegati), **archivi `.zip`** (elenco dei file, testo dei file leggibili e anche dei documenti contenuti).
+- **Database SQLite** (`.db`, `.sqlite`, `.sqlite3`, `.db3`): schema, numero di righe e prime righe di ogni tabella, letti direttamente dal file in sola lettura (nessun driver, nessun programma esterno).
+- **PDF anche su Windows**: la versione desktop include Apache PDFBox 3.0.8, quindi non serve più pdftotext. Le **pagine scansionate** (senza testo) vengono trasformate in immagini e lette da Qwen4 o Gemini (OCR fatto dal modello), entro il limite di immagini per messaggio.
+- **TIFF** (scansioni) convertiti in JPEG; **video** (`.mp4`, `.mkv`, `.webm`, `.mov`, `.avi`…): con ffmpeg installato si mandano al modello alcuni fotogrammi distribuiti lungo il video («File: fotogrammi per video», 4 di default).
+- Formati non leggibili con un consiglio chiaro: `.doc`, `.xls`, `.ppt` (risalvarli nei formati nuovi), `.msg` (salvare come `.eml`), HEIC, RAR/7z, audio (il modello non sente l'audio).
+- Il limite di immagini per messaggio vale per tutto: immagini allegate, pagine scansionate e fotogrammi.
+- Nuova dipendenza desktop: `org.apache.pdfbox:pdfbox:3.0.8` (Apache 2.0).

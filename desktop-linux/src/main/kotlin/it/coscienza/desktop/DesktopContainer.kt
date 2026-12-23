@@ -40,6 +40,15 @@ class LogBuffer {
  */
 class DesktopContainer(val dataDir: File = defaultDir()) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Ambito dei pannelli: si annulla e si ricrea quando la finestra ricostruisce l'interfaccia (cambio di tema). */
+    @Volatile var uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private set
+
+    fun resetUiScope() {
+        uiScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    }
     val keys = FileKeyStore(File(dataDir, "chiavi.json"))
     val log = LogBuffer()
     val chat = ChatStore(File(dataDir, "chat.json"))
@@ -104,6 +113,8 @@ class DesktopContainer(val dataDir: File = defaultDir()) {
         return buildMutex.withLock {
             assembly ?: withContext(Dispatchers.IO) {
                 val asm = CoreAssembly(dataDir, config, JavaHttpTransport(), keys, LinuxInteroception(), scope = scope)
+                asm.fileFlow.imageLoader = AwtImages
+                asm.fileFlow.pdfEngine = PdfBoxEngine
                 val rep = asm.boot()
                 CoreLog.i("Avvio: ${rep.load.records} nodi, transazioni orfane annullate: ${rep.recoveredTransactions.size}, catena eventi ${if (rep.chain.valid) "valida" else "NON valida"}.")
                 rep.load.warnings.forEach { CoreLog.w(it) }

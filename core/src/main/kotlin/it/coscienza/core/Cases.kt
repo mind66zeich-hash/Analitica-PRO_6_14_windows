@@ -416,6 +416,11 @@ class CaseBook(
 
     fun linkMemory(id: String, memoryId: String) = mutate(id) { if (memoryId !in it.memoryIds) it.memoryIds.add(memoryId) }
 
+    /** Modifiche ai file applicate: il caso passa «in verifica» (la chiusura resta all'utente, con l'esito verificato). */
+    fun markVerifying(id: String) = mutate(id) { c ->
+        if (c.state == CaseState.OPEN || c.state == CaseState.ANALYZING || c.state == CaseState.REOPENED) c.state = CaseState.VERIFYING
+    }
+
     /**
      * Chiude il caso. Con [verification] = NONE il caso è "chiuso non verificato" e la memoria di sé registra solo il
      * tentativo e il costo: un esito non verificato non rende una strategia più o meno affidabile.

@@ -1,0 +1,5 @@
+# Script Unix sempre con LF (anche se il repository viene clonato su Windows), script Windows con CRLF.
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.jar binary

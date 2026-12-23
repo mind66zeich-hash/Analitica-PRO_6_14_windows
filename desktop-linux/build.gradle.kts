@@ -12,6 +12,12 @@ kotlin {
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+    // aspetto: FlatLaf (temi chiaro/scuro) e i caratteri Inter e JetBrains Mono inclusi nel programma
+    implementation("com.formdev:flatlaf:3.7.1")
+    implementation("com.formdev:flatlaf-fonts-inter:4.0")
+    implementation("com.formdev:flatlaf-fonts-jetbrains-mono:2.304")
+    // PDF: testo e pagine scansionate come immagini (Apache 2.0)
+    implementation("org.apache.pdfbox:pdfbox:3.0.8")
     testImplementation("junit:junit:4.13.2")
 }
 

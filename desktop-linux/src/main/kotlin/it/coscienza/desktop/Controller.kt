@@ -8,6 +8,7 @@ import it.coscienza.core.JavaHttpTransport
 import it.coscienza.core.LocalDiscovery
 import it.coscienza.core.MemoryRecord
 import it.coscienza.core.ModelStats
+import it.coscienza.core.PendingChange
 import it.coscienza.core.Procedure
 import it.coscienza.core.UsageSnapshot
 import kotlinx.coroutines.CancellationException
@@ -27,6 +28,14 @@ data class MemoryInfo(
     val averageConfidence: Double = 0.0,
     val resonance: String = "",
     val records: List<MemoryRecord> = emptyList()
+)
+
+/** Riquadri della barra laterale: progetto, caso attivo, modello, memoria. */
+data class SidebarInfo(
+    val project: String? = null, val projectFiles: Int = 0,
+    val caseId: String? = null, val caseTitle: String = "", val caseState: String = "", val caseDetail: String = "",
+    val model: String = "", val modelDetail: String = "", val local: Boolean = false,
+    val memoryNodes: Int = 0
 )
 
 data class ModelRow(val id: String, val usage: UsageSnapshot, val stats: ModelStats, val hasKey: Boolean)
@@ -58,6 +67,66 @@ class Controller(val container: DesktopContainer) {
     private val _toast = MutableStateFlow("")
     val toast: StateFlow<String> = _toast
 
+    /** File scelti per il prossimo messaggio (pulsante Allega o trascinamento). */
+    private val _attachments = MutableStateFlow<List<File>>(emptyList())
+    val attachments: StateFlow<List<File>> = _attachments
+    /** Modifiche proposte dal modello, in attesa di Applica / Scarta. */
+    private val _pending = MutableStateFlow<List<PendingChange>>(emptyList())
+    val pending: StateFlow<List<PendingChange>> = _pending
+    private val _project = MutableStateFlow<String?>(null)
+    val project: StateFlow<String?> = _project
+    private val _sidebar = MutableStateFlow(SidebarInfo())
+    val sidebar: StateFlow<SidebarInfo> = _sidebar
+
+    /** Richieste dall'interfaccia (pulsanti del benvenuto, scheda modifiche), collegate dal pannello della chat. */
+    var onAttachRequest: (() -> Unit)? = null
+    var onProjectRequest: (() -> Unit)? = null
+    var onReviewRequest: (() -> Unit)? = null
+    /** Cambio di tema: la finestra ricrea i pannelli. */
+    var onThemeChanged: (() -> Unit)? = null
+
+    fun requestAttach() = onAttachRequest?.invoke()
+    fun requestProject() = onProjectRequest?.invoke()
+    fun reviewChanges() = onReviewRequest?.invoke()
+    fun toastMessage(msg: String) = say(msg)
+
+    /** Aggiorna i riquadri della barra laterale (dopo ogni messaggio, comando o salvataggio). */
+    fun refreshSidebar() {
+        scope.launch {
+            try {
+                val asm = container.core()
+                val cfg = container.config
+                val ff = asm.fileFlow
+                val flow = asm.engine.cases
+                val id = flow?.activeCaseId
+                val case = id?.let { flow.book.get(it) }
+                val local = cfg.bool("LOCAL_MODEL.enabled", false)
+                val lastModel = container.chat.messages.value.lastOrNull { it.role == "agent" || it.role == "flagged" }?.meta?.split(" · ")?.lastOrNull().orEmpty()
+                _sidebar.value = SidebarInfo(
+                    project = ff.project?.name, projectFiles = ff.project?.files?.size ?: 0,
+                    caseId = case?.id, caseTitle = case?.title.orEmpty(), caseState = case?.state?.label.orEmpty(),
+                    caseDetail = listOfNotNull(case?.type, case?.strategy?.let { "strategia $it" }).joinToString(" · "),
+                    model = if (local) cfg.str("LOCAL_MODEL.model", "") else lastModel.ifBlank { "Gemini / Groq" },
+                    modelDetail = if (local) "Locale · " + cfg.str("LOCAL_MODEL.server_type", "") else "Cloud" + (if (lastModel.isNotBlank()) " · ultima risposta" else ""),
+                    local = local,
+                    memoryNodes = asm.memory.records().size
+                )
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        }
+    }
+
+    /** Tema chiaro/scuro dalla barra laterale: si salva subito nella configurazione. */
+    fun toggleTheme() {
+        val dark = Theme.p.dark
+        container.config.set("APPEARANCE.theme", if (dark) "chiaro" else "scuro")
+        edit.set("APPEARANCE.theme", if (dark) "chiaro" else "scuro")
+        container.applyConfig(container.config)
+        onThemeChanged?.invoke()
+    }
+
+    /** true se la scheda Impostazioni ha modifiche non salvate. */
+    fun isDirty(): Boolean = edit.toJson(false) != container.config.toJson(false)
+
     /** Copia di lavoro della configurazione (scheda Impostazioni). */
     var edit: AppConfig = container.config.copy()
         private set
@@ -75,6 +144,13 @@ class Controller(val container: DesktopContainer) {
                 CoreLog.e("Avvio del nucleo non riuscito: ${e.message}")
             }
         }
+        scope.launch {
+            try {
+                val ff = container.core().fileFlow
+                launch { ff.pending.collect { _pending.value = it } }
+                ff.projectName.collect { _project.value = it; refreshSidebar() }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        }
         scope.launch { dmnLoop() }
     }
 
@@ -82,18 +158,52 @@ class Controller(val container: DesktopContainer) {
 
     // ─── chat ───
 
+    fun addAttachments(files: List<File>) {
+        val dirs = files.filter { it.isDirectory }
+        if (dirs.isNotEmpty()) openProject(dirs.first())
+        val add = files.filter { it.isFile }
+        if (add.isEmpty()) return
+        _attachments.value = (_attachments.value + add).distinctBy { it.absolutePath }.take(20)
+    }
+
+    fun removeAttachment(f: File) { _attachments.value = _attachments.value.filter { it != f } }
+    fun clearAttachments() { _attachments.value = emptyList() }
+
+    fun openProject(dir: File) = send("apri progetto ${dir.absolutePath}")
+
+    /** Comandi sui file dai pulsanti (Applica / Scarta / Annulla): esito in chat, senza chiamare il modello. */
+    fun fileCommand(cmd: String) {
+        scope.launch {
+            try {
+                val out = withContext(Dispatchers.Default) { container.core().engine.fileCommand(cmd) } ?: return@launch
+                container.chat.add("agent", out, "file")
+                refreshSidebar()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                container.chat.add("error", "Errore: ${e.message}")
+            }
+        }
+    }
+
     fun send(text: String) {
-        val t = text.trim()
+        val files = _attachments.value
+        val t = text.trim().ifEmpty { if (files.isNotEmpty()) "Analizza questi file." else "" }
         if (t.isEmpty()) return
+        _attachments.value = emptyList()
         lastActivity = System.currentTimeMillis()
-        container.chat.add("user", t)
+        container.chat.add("user", if (files.isEmpty()) t else t + "\nAllegati: " + files.joinToString(", ") { it.name })
         if (t.lowercase() in setOf("dormi", "sleep", "vai in sleep")) container.clearChatOnSleepNotice = true
         scope.launch {
             _sending.value += 1
             try {
                 val asm = container.core()
                 val r = withContext(Dispatchers.Default) {
-                    val res = asm.engine.processInteraction(t)
+                    val atts = if (files.isEmpty()) emptyList() else asm.fileFlow.attach(files)
+                    atts.filter { !it.ok || it.truncated }.forEach {
+                        say(if (!it.ok) "${it.name}: ${it.note}" else "${it.name}: troppo lungo, inviata solo la prima parte")
+                    }
+                    val res = asm.engine.processInteraction(t, attachments = atts.filter { it.ok })
                     asm.saveLimiterState()
                     res
                 }
@@ -106,6 +216,7 @@ class Controller(val container: DesktopContainer) {
             } finally {
                 _sending.value -= 1
                 lastActivity = System.currentTimeMillis()
+                refreshSidebar()
             }
         }
     }
@@ -250,8 +361,11 @@ class Controller(val container: DesktopContainer) {
 
     fun saveSettings() {
         val embeddingChanged = container.config.str("EMBEDDING.provider", "gemini") != edit.str("EMBEDDING.provider", "gemini")
+        val themeChanged = container.config.str("APPEARANCE.theme", "chiaro") != edit.str("APPEARANCE.theme", "chiaro")
         container.applyConfig(edit)
         edit = container.config.copy()
+        refreshSidebar()
+        if (themeChanged) onThemeChanged?.invoke()
         say(if (embeddingChanged) "Impostazioni salvate. Riavvia l'app per passare al nuovo modello di embedding: la memoria verrà rivettorizzata." else "Impostazioni salvate.")
     }
 

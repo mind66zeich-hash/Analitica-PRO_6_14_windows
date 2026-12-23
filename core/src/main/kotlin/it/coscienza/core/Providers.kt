@@ -8,7 +8,19 @@ import kotlin.math.sqrt
 
 enum class Effort(val key: String) { LOW("low"), MEDIUM("medium"), HIGH("high") }
 
-data class ChatMessage(val role: String, val content: String)
+/** Messaggio di chat; [images] solo per i messaggi dell'utente con immagini allegate (modelli che vedono le immagini). */
+data class ChatMessage(val role: String, val content: String, val images: List<ImageData> = emptyList())
+
+/** Formato OpenAI (llama.cpp, LM Studio, vLLM…): testo semplice, oppure testo + immagini come data URI. */
+internal fun openAiContent(m: ChatMessage): Any =
+    if (m.images.isEmpty()) m.content
+    else listOf(mapOf("type" to "text", "text" to m.content)) +
+        m.images.map { mapOf("type" to "image_url", "image_url" to mapOf("url" to it.dataUri())) }
+
+/** Per i modelli che non vedono le immagini: il testo, con un avviso al posto delle immagini. */
+internal fun textOnly(m: ChatMessage): String =
+    if (m.images.isEmpty()) m.content
+    else m.content + "\n\n[${m.images.size} immagini allegate (${m.images.joinToString(", ") { it.name }}) non visibili a questo modello: dillo all'utente.]"
 
 data class ChatRequest(
     val messages: List<ChatMessage>,
@@ -136,7 +148,8 @@ class GeminiProvider(
     internal fun buildBody(model: ModelSpec, request: ChatRequest): Map<String, Any?> {
         val systemText = request.messages.filter { it.role == "system" }.joinToString("\n\n") { it.content }
         val contents = request.messages.filter { it.role != "system" }.map {
-            mapOf("role" to if (it.role == "assistant") "model" else "user", "parts" to listOf(mapOf("text" to it.content)))
+            mapOf("role" to if (it.role == "assistant") "model" else "user",
+                "parts" to listOf(mapOf("text" to it.content)) + it.images.map { img -> mapOf("inlineData" to mapOf("mimeType" to img.mime, "data" to img.base64)) })
         }.ifEmpty { listOf(mapOf("role" to "user", "parts" to listOf(mapOf("text" to "."))) ) }
 
         val gen = LinkedHashMap<String, Any?>()
@@ -234,7 +247,7 @@ class GroqProvider(
     internal fun buildBody(model: ModelSpec, request: ChatRequest, minimal: Boolean): Map<String, Any?> {
         val body = LinkedHashMap<String, Any?>()
         body["model"] = model.id
-        body["messages"] = request.messages.map { mapOf("role" to it.role, "content" to it.content) }
+        body["messages"] = request.messages.map { mapOf("role" to it.role, "content" to textOnly(it)) }
         body["max_completion_tokens"] = request.maxOutputTokens
         body["stream"] = false
         if (!minimal) {
@@ -311,6 +324,11 @@ class LocalProvider(
             withThink = false
             resp = post(model, url, headers, buildOllamaBody(model, request, false), timeoutMs)
         }
+        if (resp.code != 200 && request.messages.any { it.images.isNotEmpty() } &&
+            Regex("(?i)image|mmproj|multimodal|vision|clip").containsMatchIn(resp.body)) {
+            throw ProviderError.BadRequest(resp.code, "${model.id}: il server locale non accetta immagini " +
+                "(llama.cpp va avviato con --mmproj <file mmproj del modello>; con Ollama serve un modello vision). ${shortBody(resp.body)}")
+        }
         when (resp.code) {
             200 -> {}
             404 -> throw ProviderError.BadRequest(404, "${model.id}: modello o indirizzo non trovato sul server locale (${shortBody(resp.body)})")
@@ -356,7 +374,10 @@ class LocalProvider(
     internal fun buildOllamaBody(model: ModelSpec, request: ChatRequest, withThink: Boolean): Map<String, Any?> {
         val body = LinkedHashMap<String, Any?>()
         body["model"] = model.id
-        body["messages"] = request.messages.map { mapOf("role" to it.role, "content" to it.content) }
+        body["messages"] = request.messages.map {
+            if (it.images.isEmpty()) mapOf("role" to it.role, "content" to it.content)
+            else mapOf("role" to it.role, "content" to it.content, "images" to it.images.map { img -> img.base64 })
+        }
         body["stream"] = false
         if (withThink) body["think"] = request.think ?: config.bool("LOCAL_MODEL.think_main", false)
         if (request.jsonMode) body["format"] = "json"
@@ -389,7 +410,7 @@ class LocalProvider(
         // i sottomoduli chiedono think = false, la risposta principale segue «Ragionamento nella risposta principale».
         if (llamacpp) body["chat_template_kwargs"] = mapOf("enable_thinking" to (request.think ?: config.bool("LOCAL_MODEL.think_main", false)))
         body["model"] = model.id
-        body["messages"] = request.messages.map { mapOf("role" to it.role, "content" to it.content) }
+        body["messages"] = request.messages.map { mapOf("role" to it.role, "content" to openAiContent(it)) }
         body["max_tokens"] = request.maxOutputTokens
         body["stream"] = false
         if (request.temperature != null) body["temperature"] = request.temperature
