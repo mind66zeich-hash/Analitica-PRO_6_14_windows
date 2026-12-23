@@ -18,13 +18,17 @@ dependencies {
     implementation("com.formdev:flatlaf-fonts-jetbrains-mono:2.304")
     // PDF: testo e pagine scansionate come immagini (Apache 2.0)
     implementation("org.apache.pdfbox:pdfbox:3.0.8")
+    // decompilazione di APK, DEX, JAR, AAR e .class (jadx, Apache 2.0)
+    implementation("io.github.skylot:jadx-core:1.5.6")
+    implementation("io.github.skylot:jadx-dex-input:1.5.6")
+    implementation("io.github.skylot:jadx-java-input:1.5.6")
     testImplementation("junit:junit:4.13.2")
 }
 
 application {
     mainClass.set("it.coscienza.desktop.MainKt")
     applicationName = "coscienza-desktop"
-    applicationDefaultJvmArgs = listOf("-Xmx1g", "-Dawt.useSystemAAFontSettings=on", "-Dswing.aatext=true")
+    applicationDefaultJvmArgs = listOf("-Xmx2g", "-Dawt.useSystemAAFontSettings=on", "-Dswing.aatext=true")
 }
 
 tasks.test {

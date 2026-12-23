@@ -7,6 +7,7 @@ import javax.swing.SwingUtilities
 fun main(args: Array<String>) {
     // PDFBox scrive avvisi (caratteri sostituiti, ecc.) che non servono all'utente
     System.setProperty("org.apache.commons.logging.Log", "org.apache.commons.logging.impl.NoOpLog")
+    System.setProperty("slf4j.internal.verbosity", "ERROR")   // jadx usa SLF4J senza un registro: niente avvisi all'avvio
     val dir = args.firstOrNull()?.let { File(it) } ?: DesktopContainer.defaultDir()
     val container = DesktopContainer(dir)
     // aspetto: FlatLaf (tema chiaro o scuro), caratteri Inter e JetBrains Mono inclusi nel programma

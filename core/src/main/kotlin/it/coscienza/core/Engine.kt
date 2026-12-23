@@ -443,7 +443,7 @@ class ConsciousnessEngine(
 
         // Comandi sui file («apri progetto», «file», «leggi», «cerca nei file», «applica», «scarta», «annulla»…): nessuna generazione.
         val ff = fileFlow
-        if (ff != null && !endogenous && attachments.isEmpty()) {
+        if (ff != null && !endogenous && (attachments.isEmpty() || ff.isDecompileCommand(userInput))) {
             val cmd = ff.parseCommand(userInput)
             if (cmd != null) {
                 val text = try { ff.execute(cmd) } catch (e: Exception) { "Comando sui file non riuscito: ${e.message}" }

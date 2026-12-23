@@ -157,7 +157,7 @@ class Sidebar(private val c: DesktopContainer, private val ctl: Controller, priv
         brand.add(JLabel(javax.swing.ImageIcon(MainWindow.appIcon(34))), BorderLayout.WEST)
         val names = JPanel(); names.layout = BoxLayout(names, BoxLayout.Y_AXIS); names.isOpaque = false
         names.add(JLabel("Coscienza").apply { font = Theme.font(Font.BOLD, Theme.fontSize + 1f); foreground = Theme.p.ink })
-        names.add(JLabel("Analitica 6.18").apply { font = Theme.font(Font.PLAIN, Theme.fontSize - 2f); foreground = Theme.p.muted })
+        names.add(JLabel("Analitica 6.19").apply { font = Theme.font(Font.PLAIN, Theme.fontSize - 2f); foreground = Theme.p.muted })
         brand.add(names, BorderLayout.CENTER)
         brand.maximumSize = Dimension(Int.MAX_VALUE, 40)
         add(brand); add(Box.createVerticalStrut(18))

@@ -10,16 +10,16 @@ import javax.swing.UIManager
 
 /** Raccoglie un flusso e aggiorna l'interfaccia sul thread grafico. */
 fun <T> Flow<T>.onEdt(c: DesktopContainer, block: (T) -> Unit) {
-    c.scope.launch { collect { v -> SwingUtilities.invokeLater { block(v) } } }
+    c.uiScope.launch { collect { v -> SwingUtilities.invokeLater { block(v) } } }
 }
 
 fun monoArea(rows: Int = 10, cols: Int = 40): JTextArea = JTextArea(rows, cols).apply {
     isEditable = false
     lineWrap = true
     wrapStyleWord = true
-    font = Font(Font.MONOSPACED, Font.PLAIN, 13)
+    font = Theme.monoFont(Theme.fontSize - 1f)
 }
 
-fun mutedColor(): Color = UIManager.getColor("Label.disabledForeground") ?: Color.GRAY
+fun mutedColor(): Color = Theme.p.muted
 
 fun fmtTokens(n: Long): String = if (n >= 1000) "%.1fk".format(n / 1000.0) else n.toString()

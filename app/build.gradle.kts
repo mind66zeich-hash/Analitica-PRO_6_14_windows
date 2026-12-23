@@ -22,7 +22,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "6.18.0"
+        versionName = "6.19.0"
         // Licenza: false = nessun controllo (consigliato per l'uso personale); true = richiede la chiave
         buildConfigField("boolean", "ENFORCE_LICENSE", (project.findProperty("enforceLicense") ?: "false").toString())
     }

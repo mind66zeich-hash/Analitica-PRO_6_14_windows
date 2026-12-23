@@ -48,7 +48,8 @@ data class ReadOptions(
     val maxSide: Int = 1280,
     val videoFrames: Int = 4,
     val pdf: PdfEngine? = null,
-    val imageLoader: ImageLoader? = null
+    val imageLoader: ImageLoader? = null,
+    val decompiler: DecompilerEngine? = null
 )
 
 /** Lettura di file di testo, DOCX/ODT (senza librerie) e PDF (con pdftotext, se installato). */
@@ -126,6 +127,8 @@ object FileReading {
         val ext = file.name.substringAfterLast('.', "").lowercase()
         UNSUPPORTED[ext]?.let { return Attachment(displayName, file.path, "", false, it) }
         if (ext in VideoFrames.EXT) return readVideo(file, displayName, opts)
+        if (ext in Decompile.JVM_EXT) return readJvm(file, maxChars, displayName, opts)
+        if (ext in BinaryInfo.EXT || ext.isEmpty() || ext == "map" || ext in Decompile.JS_EXT) readCode(file, ext, maxChars, displayName)?.let { return it }
         val limit = when (ext) { "pdf", "zip", "epub" -> 200L * 1024 * 1024; in DOC_EXT -> 100L * 1024 * 1024; else -> MAX_BYTES }
         if (ext !in setOf("db", "sqlite", "sqlite3", "db3") && file.length() > limit)
             return Attachment(displayName, file.path, "", false, "file troppo grande (${file.length() / 1024 / 1024} MB, massimo ${limit / 1024 / 1024} MB)")
@@ -154,7 +157,8 @@ object FileReading {
                     images = r.second
                     r.first
                 }
-                else -> plainOrNull(file) ?: return Attachment(displayName, file.path, "", false, "file binario: non è testo")
+                else -> plainOrNull(file) ?: return readCode(file, "bin", maxChars, displayName)
+                    ?: Attachment(displayName, file.path, "", false, "file binario: non è testo")
             }
         } catch (e: Exception) {
             return Attachment(displayName, file.path, "", false, "lettura non riuscita: ${e.message ?: e.javaClass.simpleName}")
@@ -163,6 +167,56 @@ object FileReading {
         val converted = ext in DOC_EXT
         return if (text.length > maxChars) Attachment(displayName, file.path, text.take(maxChars), true, images = images, converted = converted, kind = kind)
         else Attachment(displayName, file.path, text, false, images = images, converted = converted, kind = kind)
+    }
+
+    /** APK, DEX, JAR, AAR, .class: decompilati con il motore della piattaforma (desktop: jadx). */
+    private fun readJvm(file: File, maxChars: Int, displayName: String, opts: ReadOptions): Attachment {
+        val engine = opts.decompiler ?: return Attachment(displayName, file.path, "", false,
+            "la decompilazione di APK e JAR è disponibile solo nella versione desktop (Linux e Windows)")
+        if (file.length() > Decompile.MAX_JVM_BYTES) return Attachment(displayName, file.path, "", false,
+            "file troppo grande (${file.length() / 1024 / 1024} MB, massimo ${Decompile.MAX_JVM_BYTES / 1024 / 1024} MB)")
+        val text = try { engine.summary(file, maxChars) } catch (e: OutOfMemoryError) {
+            return Attachment(displayName, file.path, "", false, "memoria insufficiente per decompilarlo: prova «decompila» con il percorso del file")
+        } catch (e: Exception) {
+            return Attachment(displayName, file.path, "", false, "decompilazione non riuscita: ${e.message ?: e.javaClass.simpleName}")
+        }
+        val kind = when (Decompile.ext(file)) { "apk" -> "app Android decompilata"; "aar" -> "libreria Android decompilata"; "dex" -> "bytecode Android decompilato"
+            "class" -> "classe Java decompilata"; else -> "archivio Java decompilato" }
+        return if (text.length > maxChars) Attachment(displayName, file.path, text.take(maxChars), true, converted = true, kind = kind)
+        else Attachment(displayName, file.path, text, false, converted = true, kind = kind)
+    }
+
+    /**
+     * Programmi compilati ed eseguibili (ELF, PE, Mach-O, WebAssembly, .pyc), JavaScript minificato o con source map,
+     * file .map. Null = non è uno di questi casi (si prosegue con la lettura normale).
+     */
+    private fun readCode(file: File, ext: String, maxChars: Int, displayName: String): Attachment? {
+        fun done(text: String, kind: String): Attachment =
+            if (text.length > maxChars) Attachment(displayName, file.path, text.take(maxChars), true, converted = true, kind = kind)
+            else Attachment(displayName, file.path, text, false, converted = true, kind = kind)
+        if (ext == "map") {
+            if (file.length() > 64L * 1024 * 1024) return null
+            val sm = try { JsTools.parseSourceMap(file.readText()) } catch (_: Exception) { null } ?: return null
+            return done(JsTools.describeSourceMap(sm, "file ${file.name}", maxChars), "source map")
+        }
+        if (ext in Decompile.JS_EXT) {
+            if (file.length() > MAX_BYTES) return null
+            val bytes = file.readBytes()
+            if (looksBinary(bytes)) return null
+            val text = decode(bytes)
+            JsTools.findSourceMap(file, text)?.let { (sm, origin) ->
+                if (sm.hasContents) return done(JsTools.describeSourceMap(sm, origin, maxChars), "JavaScript con source map: codice originale")
+            }
+            if (JsTools.isMinified(text)) return done(JsTools.beautify(text), "JavaScript minificato, riformattato per leggerlo")
+            return null
+        }
+        val kind = BinaryInfo.kind(file) ?: return null
+        val text = try { BinaryInfo.describe(file, maxChars) } catch (e: Exception) { null } ?: return null
+        val label = when (kind) {
+            BinaryInfo.Kind.ELF -> "programma compilato ELF"; BinaryInfo.Kind.PE -> "programma Windows"; BinaryInfo.Kind.MACHO, BinaryInfo.Kind.FAT -> "programma macOS"
+            BinaryInfo.Kind.WASM -> "modulo WebAssembly"; BinaryInfo.Kind.PYC -> "Python compilato"
+        }
+        return done(text, "$label, analisi della struttura")
     }
 
     private fun plainOrNull(file: File): String? {

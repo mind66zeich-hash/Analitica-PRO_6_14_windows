@@ -145,7 +145,8 @@ class AppConfig(val root: MutableMap<String, Any?>) {
     "image_max_side": 1280,
     "max_images": 4,
     "max_sheet_rows": 200,
-    "video_frames": 4
+    "video_frames": 4,
+    "deobfuscate": false
   },
   "CASES": {
     "enabled": true,
@@ -369,6 +370,7 @@ object ConfigSchema {
         ConfigField("FILES.max_images", "File: immagini massime per messaggio", FieldType.INT, "File e progetto", "Vale per tutto il messaggio: immagini allegate, pagine scansionate dei PDF e fotogrammi dei video. Ogni immagine occupa molti token di contesto."),
         ConfigField("FILES.max_sheet_rows", "File: righe lette per foglio di calcolo", FieldType.INT, "File e progetto", "Excel, Calc e tabelle SQLite: le righe oltre questo numero vengono contate ma non inviate al modello."),
         ConfigField("FILES.video_frames", "File: fotogrammi per video", FieldType.INT, "File e progetto", "Quanti fotogrammi prendere da un video allegato (serve ffmpeg). Contano nel limite di immagini per messaggio."),
+        ConfigField("FILES.deobfuscate", "Decompilazione: rinomina i nomi offuscati", FieldType.BOOL, "File e progetto", "Per APK e JAR offuscati (classi e metodi chiamati a, b, c…): dà nomi distinti e leggibili. Lascialo spento per i tuoi programmi non offuscati."),
         ConfigField("MEMORY_GEOMETRY.deduplication_threshold", "Soglia di deduplicazione (coseno)", FieldType.DOUBLE, "Memoria"),
         ConfigField("MEMORY_GEOMETRY.event_deduplication_threshold", "Soglia di deduplicazione per gli eventi", FieldType.DOUBLE, "Memoria", "Più alta di quella generale: gli eventi hanno una struttura comune che alza la somiglianza, e quelli diversi non vanno scartati. Si scartano solo le copie quasi identiche."),
         ConfigField("MEMORY_GEOMETRY.max_top_k_recalls", "Richiami massimi per layer", FieldType.INT, "Memoria"),

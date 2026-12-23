@@ -69,13 +69,17 @@ class FileFlow(private val config: AppConfig, private val dataDir: File, private
     @Volatile var imageLoader: ImageLoader? = null
     /** Motore PDF della piattaforma (desktop: PDFBox); null = pdftotext, se installato. */
     @Volatile var pdfEngine: PdfEngine? = null
+    /** Decompilatore di APK/JAR della piattaforma (desktop: jadx); null = non disponibile (Android). */
+    @Volatile var decompilerEngine: DecompilerEngine? = null
+    /** Ultimo file allegato che si può decompilare: «decompila» senza percorso usa questo. */
+    @Volatile private var lastDecompilable: File? = null
 
     fun readOptions(maxImages: Int): ReadOptions = ReadOptions(
         maxRows = config.int("FILES.max_sheet_rows", 200).coerceIn(10, 5000),
         maxImages = if (config.bool("FILES.images_enabled", true)) maxImages.coerceAtLeast(0) else 0,
         maxSide = config.int("FILES.image_max_side", 1280).coerceIn(256, 4096),
         videoFrames = config.int("FILES.video_frames", 4).coerceIn(1, 12),
-        pdf = pdfEngine, imageLoader = imageLoader
+        pdf = pdfEngine, imageLoader = imageLoader, decompiler = decompilerEngine
     )
 
     /**
@@ -91,6 +95,7 @@ class FileFlow(private val config: AppConfig, private val dataDir: File, private
         // prima le immagini vere (scelte dall'utente), poi i documenti che possono aggiungerne altre
         val ordered = files.sortedBy { if (FileReading.isImage(it)) 0 else 1 }
         val results = HashMap<File, Attachment>()
+        files.lastOrNull { Decompile.supported(it) }?.let { lastDecompilable = it }
         for (f in ordered) {
             if (FileReading.isImage(f)) {
                 results[f] = when {
@@ -124,18 +129,33 @@ class FileFlow(private val config: AppConfig, private val dataDir: File, private
         object Discard : Command()
         data class Undo(val force: Boolean) : Command()
         object History : Command()
+        data class Decompile(val path: String) : Command()
+        data class Map(val filter: String) : Command()
+        data class Where(val symbol: String) : Command()
     }
+
+    /** true se il testo è il comando «decompila» (vale anche insieme a un allegato). */
+    fun isDecompileCommand(userInput: String): Boolean = enabled && parseCommand(userInput) is Command.Decompile
 
     fun parseCommand(userInput: String): Command? {
         if (!enabled) return null
         val t = userInput.trim()
         if (t.contains('\n')) return null
         OPEN.matchEntire(t)?.let { return Command.Open(it.groupValues[1]) }
+        DECOMPILE.matchEntire(t)?.let { m ->
+            val arg = m.groupValues[1].trim().trim('"', '\'', '«', '»', '`')
+            // un argomento che non sembra un percorso («decompila questo e spiegami…») resta una frase per il modello
+            if (arg.isEmpty() || arg.contains('/') || arg.contains('\\') || arg.startsWith("~") ||
+                arg.substringAfterLast('.', "").lowercase().let { it in Decompile.JVM_EXT || it in Decompile.JS_EXT || it == "map" || it in BinaryInfo.EXT })
+                return Command.Decompile(arg)
+        }
         if (CLOSE.matches(t)) return Command.Close
         // lettura e ricerca diventano comandi solo con un progetto aperto (altrimenti sono normali frasi per il modello)
         if (project != null) {
             if (TREE.matches(t)) return Command.Tree
             if (REFRESH.matches(t)) return Command.Refresh
+            MAP.matchEntire(t)?.let { return Command.Map(it.groupValues[1].trim()) }
+            WHERE.matchEntire(t)?.let { return Command.Where(it.groupValues[1].trim()) }
             readOrSearch(t)?.let { return it }
         }
         if (SHOW.matches(t)) return Command.ShowPending
@@ -172,6 +192,66 @@ class FileFlow(private val config: AppConfig, private val dataDir: File, private
         is Command.Discard -> discard()
         is Command.Undo -> undo(cmd.force)
         is Command.History -> historyText()
+        is Command.Decompile -> decompile(cmd.path)
+        is Command.Map -> project?.let { codeMap(it).render(cmd.filter, config.int("FILES.max_read_chars", 12000)) } ?: NO_PROJECT
+        is Command.Where -> project?.let { codeMap(it).where(cmd.symbol) } ?: NO_PROJECT
+    }
+
+    // ─── mappa del codice ───
+
+    @Volatile private var mapCache: Pair<Project, CodeMap>? = null
+
+    private fun codeMap(p: Project): CodeMap {
+        mapCache?.let { if (it.first === p) return it.second }
+        return CodeMap(p).also { mapCache = p to it }
+    }
+
+    // ─── decompilazione ───
+
+    /**
+     * «decompila <percorso>»: APK/JAR/DEX/AAR/class → sorgenti Java in una cartella accanto al file, aperta come progetto;
+     * JavaScript e source map → codice riformattato e file originali, aperti come progetto; eseguibili e .pyc → analisi.
+     */
+    fun decompile(pathArg: String): String {
+        val file: File = if (pathArg.isBlank()) lastDecompilable
+            ?: return "Scrivi «decompila <percorso del file>» oppure allega il file e scrivi «decompila»."
+        else {
+            val raw = expandHome(pathArg)
+            val f = File(raw)
+            if (!f.isAbsolute && project != null) project!!.resolve(raw) ?: f else f
+        }
+        if (!file.isFile) return "File non trovato: ${file.path}"
+        if (!Decompile.supported(file)) return "«${file.name}»: decompila funziona con APK, DEX, JAR, AAR, .class, JavaScript (.js) e source map (.map); " +
+            "per gli eseguibili (.exe, .dll, .so, ELF) e i .pyc mostra la struttura."
+        val ext = Decompile.ext(file)
+        return try {
+            when {
+                ext in Decompile.JVM_EXT -> {
+                    val engine = decompilerEngine ?: return "La decompilazione di APK e JAR è disponibile solo nella versione desktop (Linux e Windows)."
+                    if (file.length() > Decompile.MAX_JVM_BYTES) return "File troppo grande (${file.length() / 1024 / 1024} MB)."
+                    val out = Decompile.outputDir(file, dataDir)
+                    val r = engine.export(file, out)
+                    val opened = openProject(out.path)
+                    "Decompilato «${file.name}» in ${out.path}: ${r.classes} classi, ${r.sourceFiles} file di codice" +
+                        (if (r.otherFiles > 0) ", ${r.otherFiles} risorse" else "") +
+                        (if (r.errors > 0) ". ${r.errors} metodi non decompilati del tutto (nel codice sono segnati con «JADX WARN» o come codice non coerente)" else "") +
+                        ".\n$opened\nPer orientarti: «mappa» (classi e metodi), «dove <nome>» (dove è definito e chi lo usa)."
+                }
+                ext in Decompile.JS_EXT || ext == "map" -> {
+                    val out = Decompile.outputDir(file, dataDir)
+                    val info = Decompile.exportJs(file, out)
+                    "Elaborato «${file.name}» in ${out.path}.\n$info${openProject(out.path)}"
+                }
+                else -> {
+                    val text = BinaryInfo.describe(file, config.int("FILES.max_read_chars", 12000)) ?: return "«${file.name}»: formato non riconosciuto."
+                    "Struttura di «${file.name}» (per farla spiegare al modello allega il file e fai la domanda):\n$text"
+                }
+            }
+        } catch (e: OutOfMemoryError) {
+            "Memoria insufficiente per decompilare «${file.name}»: chiudi altri programmi o avvia Analitica con più memoria."
+        } catch (e: Exception) {
+            "Decompilazione non riuscita: ${e.message ?: e.javaClass.simpleName}"
+        }
     }
 
     // ─── blocchi per il prompt ───
@@ -190,6 +270,8 @@ class FileFlow(private val config: AppConfig, private val dataDir: File, private
             sb.append("LEGGI: percorso/relativo        (file intero)\n")
             sb.append("LEGGI: percorso/relativo 120-220 (solo quelle righe)\n")
             sb.append("CERCA: testo                     (in tutti i file; /regex/ per un'espressione regolare)\n")
+            sb.append("MAPPA: cartella                  (classi e funzioni con il numero di riga; senza cartella tutto il progetto)\n")
+            sb.append("DOVE: Nome                       (dove è definito un nome e chi lo usa)\n")
             sb.append("Riceverai il contenuto con i numeri di riga e potrai continuare. Leggi solo ciò che serve: al massimo $rounds giri. ")
             sb.append("Non inventare il contenuto di file che non hai letto.\n")
         }
@@ -214,6 +296,8 @@ class FileFlow(private val config: AppConfig, private val dataDir: File, private
                 val (a, b) = range(m.groupValues[2])
                 out.add(ToolRequest("LEGGI", EditParser.cleanPath(m.groupValues[1]), a, b))
             } ?: TOOL_SEARCH.matchEntire(line)?.let { out.add(ToolRequest("CERCA", it.groupValues[1].trim())) }
+                ?: TOOL_MAP.matchEntire(line)?.let { out.add(ToolRequest("MAPPA", it.groupValues[1].trim())) }
+                ?: TOOL_WHERE.matchEntire(line)?.let { out.add(ToolRequest("DOVE", it.groupValues[1].trim())) }
         }
         return out.distinct().take(8)
     }
@@ -226,6 +310,8 @@ class FileFlow(private val config: AppConfig, private val dataDir: File, private
         return reqs.joinToString("\n\n") { r ->
             when (r.kind) {
                 "LEGGI" -> p.read(r.arg, r.from, r.to, per)
+                "MAPPA" -> codeMap(p).render(r.arg, per)
+                "DOVE" -> Text.truncate(codeMap(p).where(r.arg), per)
                 else -> Text.truncate(p.search(r.arg), per)
             }
         }
@@ -234,7 +320,7 @@ class FileFlow(private val config: AppConfig, private val dataDir: File, private
     /** Toglie dalla risposta finale le righe di richiesta rimaste (LEGGI:/CERCA:). */
     fun stripRequests(output: String): String =
         if (project == null) output
-        else output.lineSequence().filterNot { TOOL_READ.matches(it) || TOOL_SEARCH.matches(it) }.joinToString("\n").trim()
+        else output.lineSequence().filterNot { TOOL_READ.matches(it) || TOOL_SEARCH.matches(it) || TOOL_MAP.matches(it) || TOOL_WHERE.matches(it) }.joinToString("\n").trim()
 
     // ─── modifiche ───
 
@@ -495,6 +581,11 @@ class FileFlow(private val config: AppConfig, private val dataDir: File, private
 
         private val TOOL_READ = Regex("^\\s*[-*`>]*\\s*LEGGI\\s*:\\s*`?([^`\\s]+)`?(?:\\s+(?:righe\\s+)?(\\d+\\s*[-–]\\s*\\d+))?\\s*`?\\s*$")
         private val TOOL_SEARCH = Regex("^\\s*[-*`>]*\\s*CERCA\\s*:\\s*(.+?)\\s*`?\\s*$")
+        private val TOOL_MAP = Regex("^\\s*[-*`>]*\\s*MAPPA\\s*:?\\s*`?([^`]*?)`?\\s*$")
+        private val TOOL_WHERE = Regex("^\\s*[-*`>]*\\s*DOVE\\s*:\\s*`?([\\w.$:]+)`?\\s*$")
+        private val DECOMPILE = Regex("(?i)^\\s*decompila(?:\\s+(?:il\\s+file\\s+|file\\s+)?(.+?))?\\s*[.!]?\\s*$")
+        private val MAP = Regex("(?i)^\\s*(?:mappa|mappa del codice|mappa del progetto)\\s*:?\\s*([^\\s?!]*)\\s*[?.!]?\\s*$")
+        private val WHERE = Regex("(?i)^\\s*(?:dove\\s+(?:è|e|sta|si trova|viene usat[oa])\\s+|dove\\s*:\\s*|chi\\s+(?:usa|chiama)\\s+)`?([\\w.$:]+)`?\\s*[?.!]?\\s*$")
 
         fun range(s: String): Pair<Int, Int> {
             val t = s.trim()

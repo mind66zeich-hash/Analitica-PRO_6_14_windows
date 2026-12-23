@@ -115,6 +115,7 @@ class DesktopContainer(val dataDir: File = defaultDir()) {
                 val asm = CoreAssembly(dataDir, config, JavaHttpTransport(), keys, LinuxInteroception(), scope = scope)
                 asm.fileFlow.imageLoader = AwtImages
                 asm.fileFlow.pdfEngine = PdfBoxEngine
+                asm.fileFlow.decompilerEngine = JadxEngine(config)
                 val rep = asm.boot()
                 CoreLog.i("Avvio: ${rep.load.records} nodi, transazioni orfane annullate: ${rep.recoveredTransactions.size}, catena eventi ${if (rep.chain.valid) "valida" else "NON valida"}.")
                 rep.load.warnings.forEach { CoreLog.w(it) }

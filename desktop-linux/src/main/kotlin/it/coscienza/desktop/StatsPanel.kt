@@ -16,7 +16,7 @@ import java.awt.Font
 
 class StatsPanel(private val c: DesktopContainer, private val ctl: Controller) : JPanel(BorderLayout(0, 6)) {
     private val report = monoArea(14, 80)
-    private val log = JTextPane().also { it.isEditable = false; it.font = Font(Font.MONOSPACED, Font.PLAIN, 12) }
+    private val log = JTextPane().also { it.isEditable = false; it.font = Theme.monoFont(Theme.fontSize - 2f) }
 
     init {
         border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
@@ -25,7 +25,7 @@ class StatsPanel(private val c: DesktopContainer, private val ctl: Controller) :
         add(split, BorderLayout.CENTER)
         val buttons = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4))
         for (k in listOf(LogKind.WEB, LogKind.MODEL, LogKind.MEMORY, LogKind.SLEEP, LogKind.COMMIT, LogKind.ROLLBACK, LogKind.WARN, LogKind.ERROR))
-            buttons.add(JLabel("■ ${k.label}").also { it.foreground = k.fg; it.font = it.font.deriveFont(Font.BOLD, 11f) })
+            buttons.add(JLabel("■ ${k.label}").also { it.foreground = if (Theme.p.dark) k.fg.brighter().brighter() else k.fg; it.font = Theme.font(Font.BOLD, Theme.fontSize - 3f) })
         buttons.add(JButton("Aggiorna").also { it.addActionListener { ctl.refreshStats() } })
         add(buttons, BorderLayout.SOUTH)
         ctl.stats.onEdt(c) { render(it) }
@@ -38,9 +38,10 @@ class StatsPanel(private val c: DesktopContainer, private val ctl: Controller) :
         for (raw in lines) {
             val l = LogStyle.parse(raw)
             val a = SimpleAttributeSet()
-            StyleConstants.setForeground(a, l.kind.fg)
+            val dark = Theme.p.dark
+            StyleConstants.setForeground(a, if (l.kind == LogKind.PLAIN) Theme.p.ink else if (dark) l.kind.fg.brighter().brighter() else l.kind.fg)
             StyleConstants.setBold(a, l.bold)
-            l.background?.let { StyleConstants.setBackground(a, it) }
+            l.background?.let { StyleConstants.setBackground(a, if (!dark) it else if (l.level == 'E') Theme.p.errBg else Theme.p.warnBg) }
             doc.insertString(doc.length, raw + "\n", a)
         }
         log.caretPosition = doc.length
