@@ -1,6 +1,5 @@
 pluginManagement {
     repositories {
-        google()
         mavenCentral()
         gradlePluginPortal()
     }
@@ -8,9 +7,9 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
         mavenCentral()
+        // jadx usa smali-baksmali, pubblicato solo sul repository Maven di Google
+        google()
     }
 }
-rootProject.name = "CoscienzaAnalitica"
-include(":core", ":app")
+rootProject.name = "coscienza-desktop"
