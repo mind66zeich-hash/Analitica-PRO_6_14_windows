@@ -50,8 +50,8 @@ jobs:
           if (-not $jar) { throw "Jar dell'applicazione non trovato in $lib" }
           jpackage --type app-image --name CoscienzaAnalitica --input $lib --main-jar $jar `
             --main-class it.coscienza.desktop.MainKt `
-            --java-options "-Xmx1g" --java-options "-Dfile.encoding=UTF-8" `
-            --app-version 6.18.0 --vendor "Coscienza Analitica" --dest dist
+            --java-options "-Xmx2g" --java-options "-Dfile.encoding=UTF-8" `
+            --app-version 6.19.0 --vendor "Coscienza Analitica" --dest dist
           Compress-Archive -Path dist/CoscienzaAnalitica -DestinationPath dist/CoscienzaAnalitica-windows-x64.zip
 
       - name: Carica pacchetti
